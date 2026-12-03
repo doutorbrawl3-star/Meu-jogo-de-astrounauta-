@@ -1,0 +1,1287 @@
+// === PWA: INSTALAÇÃO COMO APP (CELULAR & PC) ===
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+let _pwaPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _pwaPrompt = e;
+  const b = document.getElementById('instb');
+  if (b) b.style.display = 'inline-flex';
+});
+window.addEventListener('appinstalled', () => {
+  _pwaPrompt = null;
+  const b = document.getElementById('instb');
+  if (b) b.style.display = 'none';
+});
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('instb');
+  if (b) b.addEventListener('click', async () => {
+    if (!_pwaPrompt) return;
+    _pwaPrompt.prompt();
+    await _pwaPrompt.userChoice;
+    _pwaPrompt = null;
+    b.style.display = 'none';
+  });
+});
+
+// === v64.13: EDITOR DE HUD, SAVE NA NUVEM, PERFIL + MEDALHAS, WAYPOINT 3D, TUTORIAL & AMIGOS ===
+const _wpV=new THREE.Vector3();
+function updWaypoint3D(tx,tz,label,distM){
+  const el=$('wp3d');if(!el)return;
+  if(!playing||paused||takeoff||scoutOn||distM<5){el.style.display='none';return}
+  const ty=(curBunker>=0||inPulseDim||DUNG.inDung||TOWER.inTower||inCave||inShipCabin||curPlanet!=='kerberos'?0:H(tx,tz))+2.8;
+  _wpV.set(tx,ty,tz).project(C);
+  let sx=(_wpV.x*.5+.5)*innerWidth,sy=(-_wpV.y*.5+.5)*innerHeight;
+  if(_wpV.z>1){sx=innerWidth-sx;sy=innerHeight-48}
+  sx=Math.max(58,Math.min(innerWidth-58,sx));
+  sy=Math.max(54,Math.min(innerHeight-86,sy));
+  el.style.display='flex';
+  el.style.left=sx+'px';el.style.top=sy+'px';
+  const shortLbl=String(label||'ALVO').replace(/<[^>]+>/g,'').slice(0,22);
+  $('wp3dt').textContent=shortLbl+' · '+distM+'m';
+}
+
+// 2. Tutorial Interativo Guiado + Quadro de Objetivos da Nave (v64.20)
+let qTutStep=0,mCheckMin=false,_mcSig='';
+function skipQuickTut(){tut=3;SV.tutDone=1;saveShop();if($('tutpop'))$('tutpop').style.display='none';snd(760,.16,'sine',.1,1240);showLog('<b style="color:#55ff99">Tutorial pulado!</b> Todas as abas da Bancada Helios-9 estão liberadas!');if($('benchui').style.display==='flex')renderMenu()}
+function toggleMissionCheck(){
+  mCheckMin=!mCheckMin;
+  if($('mclist'))$('mclist').style.display=mCheckMin?'none':'flex';
+  if($('mctog'))$('mctog').textContent=mCheckMin?'▸':'▾';
+}
+function updMissionCheck(){
+  const mc=$('mcheck'),ml=$('mclist');if(!mc||!ml)return;
+  if(!playing||paused||hordeMode||takeoff||inShipCabin){mc.style.display='none';return}
+  mc.style.display='flex';
+  let rows=[];
+  if(curPlanet==='kerberos'){
+    const aDone=antennas.filter(a=>a.done).length;
+    const cDone=crew.filter(c=>c.state>=2).length;
+    rows=[
+      [reactor.state>=2,'Núcleo do Reator (Nave)'],
+      [geyser.state>=2,'Combustível no Gêiser'],
+      [aDone>=3,`Alinhar Antenas (${aDone}/3)`],
+      [cDone>=2,`Resgatar Equipe (${cDone}/2)`]
+    ];
+  }else if(curPlanet==='mars'){
+    const fr=window.MARS_CELLS?window.MARS_CELLS.filter(c=>c.freed).length:0;
+    const gn=window.MARS_GENS?window.MARS_GENS.filter(g=>g.down).length:0;
+    rows=[
+      [marsStage>=1,'Falar c/ Cmdt. Lyra'],
+      [fr>=3,`Libertar Rebeldes (${fr}/3)`],
+      [gn>=3,`Sabotar Geradores (${gn}/3)`],
+      [vanceDead,'Derrotar Diretor Vance']
+    ];
+  }else{
+    rows=[[false,'Siga a seta dourada da bússola']];
+  }
+  const sig=curPlanet+rows.map(r=>(r[0]?1:0)+r[1]).join('|');
+  if(sig!==_mcSig){
+    _mcSig=sig;
+    ml.innerHTML=rows.map(([ok,tx])=>`<div class="mc-row ${ok?'ok':''}"><i class="mc-dot"></i><span>${tx}</span></div>`).join('');
+  }
+}
+function updQuickTut(){
+  updMissionCheck();
+  const box=$('tutpop');if(!box)return;
+  if(!playing||paused||hordeMode||SV.tutDone||takeoff){box.style.display='none';return}
+  if(qTutStep===0&&mined>0){qTutStep=1;snd(720,.14,'sine',.09,1080)}
+  else if(qTutStep===1&&($('benchui').style.display==='flex'||built.length>0)){qTutStep=2;snd(720,.14,'sine',.09,1080)}
+  else if(qTutStep===2&&kills>0){qTutStep=3;snd(720,.14,'sine',.09,1080)}
+  else if(qTutStep===3&&(Math.hypot(pos.x,pos.z)<9||shipDoneCount()>0||antennas.some(a=>a.done))){
+    SV.tutDone=1;SV.cr=(SV.cr||0)+150;saveShop();box.style.display='none';
+    snd(880,.35,'sine',.14,1540);
+    showLog('<b style="color:#55ff99">GUIA INICIAL CONCLUÍDO!</b> +150 Lúmens! Agora repare os 3 sistemas da Nave Helios-IX e explore Kerberos!');
+    return;
+  }
+  const steps=[
+    ['PASSO 1/4 · MINERE UM VEIO [M]','Aproxime-se de um Veio brilhante (Ferro/Cristal) e segure [M] / MINERAR para coletar recursos e fabricar defesas!'],
+    ['PASSO 2/4 · BANCADA HELIOS-9 [E]','Vá ao Domo da Base e aperte [E] na Bancada para criar armas, muros e torres que protegem você das Sombras!'],
+    ['PASSO 3/4 · DEFENDA-SE DAS SOMBRAS','Use ATIRAR (Espaço/F) para abater 1 Sombra. Use ESCUDO e IMPULSO para desviar de ataques!'],
+    ['PASSO 4/4 · CONSERTE A NAVE HELIOS-IX','Vá até a Nave caída (ou siga a seta dourada) para reparar Reator, Gêiser e 3 Antenas! (+150 LM)']
+  ];
+  box.style.display='flex';
+  $('tuttitle').textContent=steps[qTutStep][0];
+  $('tutdesc').textContent=steps[qTutStep][1];
+}
+
+// 3. Editor de HUD (Arrastar, Tamanho & Opacidade)
+const HUD_EDIT_IDS=['joy','fire','run','acts','invbtn'];
+let heActive=false,heCurId='fire',heDrag=null;
+function applyHudCfg(){
+  const cfg=SV.hudCfg||{};
+  for(const id of HUD_EDIT_IDS){
+    const el=$(id);if(!el)continue;
+    const c=cfg[id];
+    if(!c){el.style.transform='';el.style.opacity='';continue}
+    if(c.x!==undefined){el.style.left=c.x+'px';el.style.right='auto'}
+    if(c.y!==undefined){el.style.top=c.y+'px';el.style.bottom='auto'}
+    if(c.sc)el.style.transform=`scale(${c.sc})`;
+    if(c.op!==undefined)el.style.opacity=c.op;
+  }
+}
+function openHudEditor(){
+  closeCraft();paused=true;heActive=true;
+  $('hudedit').style.display='flex';
+  SV.hudCfg=SV.hudCfg||{};
+  for(const id of HUD_EDIT_IDS){
+    const el=$(id);if(!el)continue;
+    el.style.display=(id==='joy'?'block':'flex');
+    el.style.pointerEvents='auto';
+    el.classList.add('he-dragging');
+  }
+  selectHudEl('fire');
+}
+function selectHudEl(id){
+  heCurId=id;
+  const c=(SV.hudCfg&&SV.hudCfg[id])||{sc:1,op:1};
+  $('hesel').textContent='Editando: '+id.toUpperCase();
+  $('hesc').value=c.sc||1;$('hescv').textContent=Math.round((c.sc||1)*100)+'%';
+  $('heop').value=c.op||1;$('heopv').textContent=Math.round((c.op||1)*100)+'%';
+}
+function hudEditSlide(){
+  if(!heActive||!heCurId)return;
+  SV.hudCfg=SV.hudCfg||{};
+  SV.hudCfg[heCurId]=SV.hudCfg[heCurId]||{};
+  SV.hudCfg[heCurId].sc=+$('hesc').value;
+  SV.hudCfg[heCurId].op=+$('heop').value;
+  $('hescv').textContent=Math.round(+$('hesc').value*100)+'%';
+  $('heopv').textContent=Math.round(+$('heop').value*100)+'%';
+  applyHudCfg();
+}
+function resetHudCfg(){
+  SV.hudCfg={};saveShop();
+  for(const id of HUD_EDIT_IDS){
+    const el=$(id);if(!el)continue;
+    el.style.left='';el.style.right='';el.style.top='';el.style.bottom='';el.style.transform='';el.style.opacity='';
+  }
+  selectHudEl('fire');snd(520,.12,'sine',.08,360);
+}
+function closeHudEditor(doSave){
+  heActive=false;paused=false;$('hudedit').style.display='none';
+  for(const id of HUD_EDIT_IDS){
+    const el=$(id);if(!el)continue;
+    el.classList.remove('he-dragging');
+    if(!touch&&(id==='joy'||id==='fire'||id==='run'))el.style.display='none';
+  }
+  if(doSave){saveShop();snd(780,.18,'sine',.1,1260);showLog('<b>HUD personalizado salvo!</b>')}
+}
+document.addEventListener('pointerdown',e=>{
+  if(!heActive)return;
+  for(const id of HUD_EDIT_IDS){
+    const el=$(id);
+    if(el&&(e.target===el||el.contains(e.target))){
+      e.preventDefault();selectHudEl(id);
+      const r=el.getBoundingClientRect();
+      heDrag={id,el,ox:e.clientX-r.left,oy:e.clientY-r.top};
+      return;
+    }
+  }
+});
+document.addEventListener('pointermove',e=>{
+  if(!heActive||!heDrag)return;
+  e.preventDefault();
+  const nx=Math.max(4,Math.min(innerWidth-48,e.clientX-heDrag.ox));
+  const ny=Math.max(4,Math.min(innerHeight-48,e.clientY-heDrag.oy));
+  SV.hudCfg=SV.hudCfg||{};SV.hudCfg[heDrag.id]=SV.hudCfg[heDrag.id]||{};
+  SV.hudCfg[heDrag.id].x=Math.round(nx);SV.hudCfg[heDrag.id].y=Math.round(ny);
+  applyHudCfg();
+});
+document.addEventListener('pointerup',()=>{heDrag=null});
+
+// 4. Conquistas (Medalhas), Save na Nuvem & Lista de Amigos no Perfil
+const MEDALS=[
+  {id:'m_kill10',t:'br',n:'Caçador Lunar',d:'Elimine 10 Sombras em expedições.',chk:()=>kills>=10,rw:'cr',val:80,lbl:'+80 LM'},
+  {id:'m_kill50',t:'ag',n:'Veterano de Kerberos',d:'Elimine 50 Sombras.',chk:()=>kills>=50,rw:'cr',val:200,lbl:'+200 LM'},
+  {id:'m_ship',t:'ag',n:'Engenheiro Chefe',d:'Repare os 3 sistemas da Nave Helios-IX.',chk:()=>shipDoneCount()>=3,rw:'ne',val:15,lbl:'+15 NE'},
+  {id:'m_tower',t:'au',n:'Conquistador da Torre',d:'Chegue ao Topo (Andar 4) da Torre de Satélite.',chk:()=>TOWER.maxFloor>=4,rw:'ne',val:20,lbl:'+20 NE'},
+  {id:'m_dung',t:'ag',n:'Explorador Abissal',d:'Alcance o Andar 3 da Masmorra Subterrânea.',chk:()=>DUNG.maxFloor>=3,rw:'cr',val:180,lbl:'+180 LM'},
+  {id:'m_boss',t:'au',n:'Coração de Kerberos',d:'Derrote o Chefe Marek na Cratera.',chk:()=>bossDone,rw:'ne',val:25,lbl:'+25 NE'},
+  {id:'m_mars',t:'au',n:'Libertador de Marte',d:'Derrote o Diretor Vance no Ato 2.',chk:()=>vanceDead,rw:'ne',val:30,lbl:'+30 NE'},
+  {id:'m_pass5',t:'br',n:'Pioneiro do Passe',d:'Alcance o Nível 5 no Passe Helios.',chk:()=>Math.min(20,1+Math.floor(((SV.pass&&SV.pass.xp)||0)/200))>=5,rw:'cr',val:120,lbl:'+120 LM'}
+];
+let profTab='ov',cloudMsg='';
+function claimMedal(id){
+  SV.medals=SV.medals||{};
+  const m=MEDALS.find(x=>x.id===id);
+  if(!m||SV.medals[id]||!m.chk())return;
+  SV.medals[id]=1;
+  if(m.rw==='ne')SV.ne=(SV.ne||0)+m.val;else SV.cr=(SV.cr||0)+m.val;
+  saveShop();snd(860,.28,'sine',.14,1580);
+  renderProfileModal();
+}
+async function cloudUploadSave(){
+  const pin=($('cpin')?$('cpin').value.trim():'')||'0000';
+  const uid=(SV.rkId||'KBR-USER').replace(/[^A-Za-z0-9_-]/g,'');
+  cloudMsg='Enviando para a nuvem...';renderProfileModal();
+  try{
+    const url=getRankCloudUrl()+'/cloud_saves/'+uid+'.json';
+    const payload={pin,ts:Date.now(),sv:SV,run:localStorage.getItem('kerbRun')||''};
+    const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    cloudMsg='Save enviado! Use o ID '+uid+' e PIN '+pin+' em outro aparelho.';
+    snd(820,.25,'sine',.12,1440);
+  }catch(e){cloudMsg='Erro ao enviar (verifique internet).'}
+  renderProfileModal();
+}
+async function cloudDownloadSave(){
+  const uid=(($('cuid')?$('cuid').value.trim():'')||'').replace(/[^A-Za-z0-9_-]/g,'');
+  const pin=($('cpin')?$('cpin').value.trim():'')||'0000';
+  if(!uid){cloudMsg='Digite o ID da conta que deseja carregar.';renderProfileModal();return}
+  cloudMsg='Buscando conta na nuvem...';renderProfileModal();
+  try{
+    const url=getRankCloudUrl()+'/cloud_saves/'+uid+'.json';
+    const r=await fetch(url);const data=await r.json();
+    if(!data||!data.sv){cloudMsg='Conta não encontrada na nuvem.';renderProfileModal();return}
+    if(String(data.pin||'0000')!==String(pin)){cloudMsg='PIN incorreto para esta conta.';renderProfileModal();return}
+    SV=data.sv;localStorage.setItem('kerbS',JSON.stringify(SV));
+    if(data.run)localStorage.setItem('kerbRun',data.run);
+    cloudMsg='Conta restaurada com sucesso! Recarregando...';renderProfileModal();
+    snd(880,.3,'sine',.14,1600);
+    setTimeout(()=>location.reload(),900);
+  }catch(e){cloudMsg='Erro ao baixar (verifique internet).';renderProfileModal()}
+}
+function addFriendById(){
+  const fid=($('fid_in')?$('fid_in').value.trim().toUpperCase():'');
+  const fnm=($('fnm_in')?$('fnm_in').value.trim():'')||'Amigo';
+  if(!fid){showLog('Digite o ID do amigo (ex.: KBR-1234).');return}
+  SV.friends=SV.friends||[];
+  if(!SV.friends.some(f=>f.id===fid))SV.friends.push({id:fid,name:fnm.slice(0,16)});
+  saveShop();snd(740,.15,'sine',.1,1200);renderProfileModal();
+}
+function removeFriend(fid){
+  SV.friends=(SV.friends||[]).filter(f=>f.id!==fid);
+  saveShop();renderProfileModal();
+}
+function inviteFriendOnline(fnm){
+  $('shop').style.display='none';closeCraft();
+  openOnlineLobby();
+  showLog(`<b>Convite para ${fnm}:</b> Crie a sala Online e envie o código para jogar juntos!`);
+}
+function openProfileModal(){
+  if(sysOpen)closeCraft();
+  renderProfileModal();
+  $('shop').style.display='flex';
+}
+function renderProfileModal(){
+  SV.medals=SV.medals||{};SV.friends=SV.friends||[];
+  const uid=SV.rkId||('KBR-'+(1000+Math.floor(Math.random()*9000)));
+  if(!SV.rkId){SV.rkId=uid;saveShop()}
+  const nick=SV.rkName||'Eng. Vega';
+  const passLv=Math.min(20,1+Math.floor(((SV.pass&&SV.pass.xp)||0)/200));
+  const rh=`<span class="rchip">${IC.cr}${SV.cr||0}<small>LM</small></span><span class="rchip">${IC.ne}${SV.ne||0}<small>NE</small></span>`;
+  let body='';
+  if(profTab==='ov'){
+    body=`<div class="sgrid">
+      <div class="scard ok" style="grid-column:1/-1;border-color:#4fd1ff">
+        <div class="sh"><b style="font-size:15px;color:#fff">${nick}</b><span class="rk-id">${uid}</span></div>
+        <small>Passe Helios: Nv ${passLv}/20 · Abates: ${kills} · Torre: Andar ${TOWER.maxFloor}/4 · Masmorra: Andar ${DUNG.maxFloor}</small>
+      </div>
+      <div class="scard ok" style="grid-column:1/-1;border-color:#55ff99">
+        <b style="color:#55ff99">Save na Nuvem (Firebase)</b>
+        <small>Salve sua conta na nuvem para continuar jogando no celular ou tablet sem perder nada.</small>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+          <input id="cuid" class="binput" placeholder="ID p/ baixar (ex: ${uid})" value="${uid}">
+          <input id="cpin" class="binput" placeholder="PIN 4 dígitos (ex: 1234)" maxlength="8" value="1234">
+        </div>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button style="flex:1;padding:9px;background:#55ff99;color:#04180c" onclick="cloudUploadSave()">Enviar p/ Nuvem</button>
+          <button style="flex:1;padding:9px;background:#4fd1ff;color:#001018" onclick="cloudDownloadSave()">Baixar da Nuvem</button>
+        </div>
+        ${cloudMsg?`<small style="color:#ffd34a;font-weight:700">${cloudMsg}</small>`:''}
+      </div>
+    </div>`;
+  }else if(profTab==='med'){
+    body=`<div class="med-grid">`+MEDALS.map(m=>{
+      const done=!!SV.medals[m.id],can=!done&&m.chk();
+      const tl=m.t==='au'?'OURO':m.t==='ag'?'PRATA':'BRONZE';
+      return `<div class="med-card ${done?'done':can?'ok':''}">
+        <div><div class="sh"><b>${m.n}</b><span class="med-tier ${m.t}">${tl}</span></div>
+        <small style="color:#9cc2e6;font-size:11px;display:block;margin-top:3px">${m.d}</small></div>
+        <button style="width:100%;padding:7px;font-size:11px;background:${done?'#1e3328':can?'#ffd34a':'#1b2636'};color:${done?'#7ee8a3':can?'#140800':'#6f849b'}" ${can?'':'disabled'} onclick="claimMedal('${m.id}')">${done?'RESGATADA ✓':can?'RESGATAR '+m.lbl:'BLOQUEADA ('+m.lbl+')'}</button>
+      </div>`;
+    }).join('')+`</div>`;
+  }else{
+    body=`<div class="sgrid">
+      <div class="scard ok" style="grid-column:1/-1">
+        <b>Adicionar Amigo pelo ID do Ranking</b>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px">
+          <input id="fid_in" class="binput" placeholder="ID (ex: KBR-4821)">
+          <input id="fnm_in" class="binput" placeholder="Apelido do amigo">
+        </div>
+        <button style="width:100%;padding:8px;margin-top:4px;background:#4fd1ff;color:#001018" onclick="addFriendById()">Salvar Amigo</button>
+      </div>`+
+      (SV.friends.length?SV.friends.map(f=>`<div class="scard ok">
+        <div class="sh"><b>${f.name}</b><span class="rk-id">${f.id}</span></div>
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button style="flex:1;padding:7px;font-size:11px;background:#55ff99;color:#04180c" onclick="inviteFriendOnline('${f.name}')">Convidar Online</button>
+          <button style="padding:7px 10px;font-size:11px;background:#c93d34;color:#fff" onclick="removeFriend('${f.id}')">X</button>
+        </div>
+      </div>`).join(''):`<div class="scard" style="grid-column:1/-1"><small>Nenhum amigo salvo ainda. Peça o ID de um amigo da escola para adicionar aqui!</small></div>`)+
+    `</div>`;
+  }
+  $('shop').innerHTML=sysHead('PERFIL & CONTA HELIOS-9',`${nick.toUpperCase()} · ${uid}`,'crew','#4fd1ff',rh,'shopX()')+
+  `<div class="sbody">
+    <div class="sh-tabs">
+      <button class="sh-tab ${profTab==='ov'?'on':''}" onclick="profTab='ov';renderProfileModal()">CONTA &amp; NUVEM</button>
+      <button class="sh-tab ${profTab==='med'?'on':''}" onclick="profTab='med';renderProfileModal()">MEDALHAS (${Object.keys(SV.medals).length}/${MEDALS.length})</button>
+      <button class="sh-tab ${profTab==='fr'?'on':''}" onclick="profTab='fr';renderProfileModal()">AMIGOS (${SV.friends.length})</button>
+    </div>
+    ${body}
+  </div>`;
+}
+if($('profb')){$('profb').onclick=openProfileModal;$('profb').addEventListener('touchend',e=>{e.preventDefault();openProfileModal()},{passive:false})}
+applyHudCfg();
+
+
+// === v64.17: METEORO LUNAR (4 TOQUES + RARIDADES), PASSE INFINITO & SELETOR DE KITS ===
+SV.titles=SV.titles||[];
+SV.kitUse=SV.kitUse||{scrap:0,ammo:0};
+SV.pass.metClaimed=SV.pass.metClaimed||0;
+function getKitUse(k){
+  const stock=(SV.packs&&SV.packs[k])||0;
+  SV.kitUse=SV.kitUse||{scrap:0,ammo:0};
+  const v=Math.max(0,Math.min(stock,SV.kitUse[k]||0));
+  SV.kitUse[k]=v;return v;
+}
+function chgKitUse(k,delta){
+  const stock=(SV.packs&&SV.packs[k])||0;
+  SV.kitUse=SV.kitUse||{scrap:0,ammo:0};
+  SV.kitUse[k]=Math.max(0,Math.min(stock,(SV.kitUse[k]||0)+delta));
+  saveShop();snd(680,.06,'sine',.07,delta>0?960:520);
+  renderOvKits();
+  if($('shop').style.display==='flex'&&shopTab==='packs')renderShop();
+}
+function renderOvKits(){
+  const box=$('ovkits');if(!box)return;
+  const sSt=(SV.packs&&SV.packs.scrap)||0,aSt=(SV.packs&&SV.packs.ammo)||0;
+  if(sSt<=0&&aSt<=0){box.style.display='none';return}
+  box.style.display='block';
+  box.innerHTML=`<div class="kit-sel">
+    <span style="font-family:var(--mono);font-size:10px;font-weight:800;color:#8fa6bd;letter-spacing:.8px">KITS P/ PARTIDA:</span>
+    ${sSt>0?`<span class="kit-ctl">Sucata (${sSt}): <button onclick="chgKitUse('scrap',-1)">-</button><b style="color:#55ff99">${getKitUse('scrap')}</b><button onclick="chgKitUse('scrap',1)">+</button></span>`:''}
+    ${aSt>0?`<span class="kit-ctl">Munição (${aSt}): <button onclick="chgKitUse('ammo',-1)">-</button><b style="color:#ffd34a">${getKitUse('ammo')}</b><button onclick="chgKitUse('ammo',1)">+</button></span>`:''}
+  </div>`;
+}
+function getFreePassMeteors(){
+  const postBase=(PASS_MAX_LV-1)*PASS_XP_PER_LV;
+  const extraXp=Math.max(0,(SV.pass.xp||0)-postBase);
+  const totalEarned=Math.floor(extraXp/250);
+  return Math.max(0,totalEarned-(SV.pass.metClaimed||0))+(SV.bonusMeteors||0);
+}
+
+const MET_RARS=[
+  {id:0,n:'COMUM',col:'#cfdbe8',glow:'#8a9bb0',core:'#b8c6d6',bg:'#232d3b'},
+  {id:1,n:'RARO',col:'#4fd1ff',glow:'#22b8ff',core:'#7fe8ff',bg:'#10324d'},
+  {id:2,n:'ÉPICO',col:'#c66bff',glow:'#a83cff',core:'#e3b3ff',bg:'#2d144a'},
+  {id:3,n:'LENDÁRIO',col:'#ffd34a',glow:'#ff9a2e',core:'#fff0a8',bg:'#4a2e08'},
+  {id:4,n:'MÍTICO',col:'#ff3b6b',glow:'#ff2255',core:'#ffe066',bg:'#4d0d24'}
+];
+function meteorBoxSVG(rarIdx,taps){
+  const r=MET_RARS[rarIdx]||MET_RARS[0];
+  const cw=1.8+taps*1.2;
+  const glowOp=(0.25+rarIdx*0.16+taps*0.1).toFixed(2);
+  return `<svg viewBox="0 0 140 140" style="width:128px;height:128px;filter:drop-shadow(0 0 ${10+rarIdx*5}px ${r.glow})">
+    <defs>
+      <radialGradient id="mg_${rarIdx}_${taps}" cx="45%" cy="42%" r="55%">
+        <stop offset="0%" stop-color="${r.core}" stop-opacity="${glowOp}"/>
+        <stop offset="55%" stop-color="#2c3545"/>
+        <stop offset="100%" stop-color="#141923"/>
+      </radialGradient>
+    </defs>
+    <polygon points="70,12 108,26 126,64 112,106 76,128 34,114 14,76 28,32" fill="url(#mg_${rarIdx}_${taps})" stroke="${r.col}" stroke-width="${2.2+rarIdx*.45}"/>
+    <polygon points="44,36 74,26 98,48 86,84 52,92 32,68" fill="rgba(255,255,255,.05)" stroke="rgba(255,255,255,.12)" stroke-width="1"/>
+    <circle cx="48" cy="48" r="7" fill="rgba(0,0,0,.35)"/>
+    <circle cx="94" cy="82" r="9" fill="rgba(0,0,0,.32)"/>
+    <circle cx="62" cy="104" r="5" fill="rgba(0,0,0,.3)"/>
+    <path d="M70,16 L66,44 L82,66 L72,96 L76,124" fill="none" stroke="${r.core}" stroke-width="${cw}" stroke-linecap="round"/>
+    ${taps>=1?`<path d="M22,74 L52,66 L82,66 L118,58" fill="none" stroke="${r.col}" stroke-width="${cw*.85}" stroke-linecap="round"/>`:''}
+    ${taps>=2?`<path d="M36,34 L66,44 L102,32 M38,108 L72,96 L108,100" fill="none" stroke="${r.core}" stroke-width="${cw*.75}" stroke-linecap="round"/>`:''}
+    ${taps>=3?`<circle cx="72" cy="68" r="${12+rarIdx*2.5}" fill="${r.core}" opacity=".85"/>`:''}
+  </svg>`;
+}
+
+let _metState=null;
+function openMeteorChamber(isFree){
+  if(isFree){
+    if(getFreePassMeteors()<=0)return;
+    if((SV.bonusMeteors||0)>0)SV.bonusMeteors--;
+    else SV.pass.metClaimed=(SV.pass.metClaimed||0)+1;
+  }else{
+    if(SV.cr<150)return;
+    SV.cr-=150;
+  }
+  saveShop();updMenuCurrencyBtns();
+  _metState={rar:0,taps:0,done:false,isFree:!!isFree};
+  $('metov').style.display='flex';
+  snd(280,.18,'sine',.1,460);
+  renderMeteorChamber(false);
+}
+function renderMeteorChamber(justUp){
+  const st=_metState;if(!st)return;
+  const r=MET_RARS[st.rar];
+  const pips=[0,1,2,3].map(i=>`<i class="met-pip ${i<st.taps?'on':''}" style="${i<st.taps?`background:${r.col};box-shadow:0 0 10px ${r.glow}`:''}"></i>`).join('');
+  $('metov').innerHTML=`<div class="met-stage r${st.rar}">
+    <div class="met-flash ${justUp?'on':''}" id="metfl"></div>
+    <span style="font-family:var(--mono);font-size:10px;letter-spacing:2px;color:#8fa6bd">CÂMARA DE METEOROS // HELIOS-9</span>
+    <span class="met-rar" style="background:${r.bg};color:${r.col};border:1.5px solid ${r.col}">${r.n}</span>
+    <div class="met-arena" onclick="tapMeteor()">
+      <div class="met-ring1" style="border-color:${r.col}"></div>
+      <div class="met-ring2" style="border-color:${r.glow}"></div>
+      <div class="met-rock ${st.taps>0?'hit':''}">${meteorBoxSVG(st.rar,st.taps)}</div>
+    </div>
+    <div class="met-pips">${pips}</div>
+    <b style="font-size:14px;color:#eef6ff;letter-spacing:.8px">${st.taps<3?'TOQUE NO METEORO PARA SOBRECARREGAR!':'ÚLTIMO TOQUE — QUEBRAR METEORO!'}</b>
+    <small style="color:#9cc2e6;font-size:11.5px">${justUp?`SORTE! Evoluiu para ${r.n}!`:'A cada toque a sorte pode subir a raridade até MÍTICO!'}</small>
+  </div>`;
+  if(justUp)setTimeout(()=>{const f=$('metfl');if(f)f.classList.remove('on')},180);
+}
+function tapMeteor(){
+  const st=_metState;if(!st||st.done)return;
+  st.taps++;
+  let up=false;
+  const probs=[0.52,0.34,0.22,0.12];
+  if(st.rar<4&&Math.random()<probs[st.rar]){
+    st.rar++;up=true;
+    snd(520+st.rar*140,.22,'sine',.14,980+st.rar*180);
+  }else{
+    snd(220+st.taps*75,.12,'triangle',.11,340+st.taps*85);
+  }
+  if(st.taps>=4){
+    st.done=true;
+    const rw=rollMeteorReward(st.rar);
+    saveShop();updMenuCurrencyBtns();
+    const r=MET_RARS[st.rar];
+    snd(st.rar>=3?960:720,.45,'sine',.16,st.rar>=3?1780:1360);
+    const freeM=getFreePassMeteors(),canBuy=SV.cr>=150;
+    $('metov').innerHTML=`<div class="met-stage r${st.rar}">
+      <span style="font-family:var(--mono);font-size:10px;letter-spacing:2px;color:#8fa6bd">METEORO ABERTO!</span>
+      <span class="met-rar" style="background:${r.bg};color:${r.col};border:1.5px solid ${r.col}">${r.n}</span>
+      <div class="met-arena" style="cursor:default">
+        <div class="met-ring1" style="border-color:${r.col}"></div>
+        <div class="met-rock boom" style="background:radial-gradient(circle,${r.bg},#090f1a);border-radius:50%;border:2px solid ${r.col}">${rw.art}</div>
+      </div>
+      <b style="font-size:17px;color:${r.col};letter-spacing:.7px">${rw.title}</b>
+      <small style="color:#d6ecff;font-size:12px;line-height:1.45">${rw.desc}</small>
+      <div style="display:flex;gap:8px;width:100%;margin-top:6px">
+        <button style="flex:1;padding:10px;background:#24344a;color:#dce6f0" onclick="$('metov').style.display='none';if($('shop').style.display==='flex')renderShop()">COLETAR</button>
+        ${freeM>0?`<button style="flex:1;padding:10px;background:#55ff99;color:#04180c" onclick="openMeteorChamber(true)">GRÁTIS (${freeM})</button>`:
+        `<button style="flex:1;padding:10px;background:${canBuy?'#ffd34a':'#1a222d'};color:${canBuy?'#140a00':'#6f8296'}" ${canBuy?'':'disabled'} onclick="openMeteorChamber(false)">OUTRO (150 LM)</button>`}
+      </div>
+    </div>`;
+  }else{
+    renderMeteorChamber(up);
+  }
+}
+function rollMeteorReward(rarIdx){
+  SV.titles=SV.titles||[];SV.packs=SV.packs||{};SV.vsk=SV.vsk||['helios'];
+  const grantTitle=(nm,dupNe)=>{
+    if(SV.titles.includes(nm)){SV.ne=(SV.ne||0)+dupNe;return {art:IC.ne,title:`+${dupNe} Núcleos Estelares`,desc:`Título "${nm}" repetido — convertido em +${dupNe} NE!`}}
+    SV.titles.push(nm);SV.title=nm;
+    return {art:IC.star,title:`Título: ${nm}`,desc:'Título exclusivo equipado no seu perfil do Ranking!'};
+  };
+  const grantSkin=(hex,nm,dupNe)=>{
+    if(SV.sk.includes(hex)){SV.ne=(SV.ne||0)+dupNe;return {art:IC.ne,title:`+${dupNe} Núcleos Estelares`,desc:`Traje "${nm}" repetido — convertido em +${dupNe} NE!`}}
+    SV.sk.push(hex);SV.eq=hex;applyEquippedSkin();
+    return {art:shopSuitSVG(hex),title:`Traje: ${nm}`,desc:'Skin de traje espacial desbloqueada e equipada!'};
+  };
+  const grantVeh=(id,dupNe)=>{
+    const vk=VSK.find(x=>x.id===id);if(!vk)return {art:IC.ne,title:`+${dupNe} NE`,desc:'Núcleos Estelares creditados!'};
+    if(SV.vsk.includes(id)){SV.ne=(SV.ne||0)+dupNe;return {art:IC.ne,title:`+${dupNe} Núcleos Estelares`,desc:`Pintura "${vk.name}" repetida — convertida em +${dupNe} NE!`}}
+    SV.vsk.push(id);SV.veq=id;vehCol=vk.hull;applyVehTheme();
+    return {art:vehSkinSVG(vk),title:`Veículos: ${vk.name}`,desc:'Skin desbloqueada e aplicada no Rover, Mech TITÃ-9 e Hoverbike!'};
+  };
+  if(rarIdx===4){
+    const p=Math.random();
+    if(p<.40)return grantVeh('cosmic_star',35);
+    if(p<.65)return grantTitle('SENHOR DOS METEOROS',35);
+    if(p<.85)return Math.random()<.5?grantSkin('pulse','Espectro da Cratera (3D)',35):grantSkin('#ff2e63','Cósmico Mítico',35);
+    SV.ne=(SV.ne||0)+60;
+    return {art:IC.ne,title:'+60 Núcleos Estelares!',desc:'Prêmio Mítico Supremo de Núcleos Estelares!'};
+  }
+  if(rarIdx===3){
+    const p=Math.random();
+    if(p<.42)return grantVeh(Math.random()<.5?'apollo_nasa':'obsidian_neon',22);
+    if(p<.64)return grantTitle('LENDA DE KERBEROS',22);
+    if(p<.84){const prem=SK.filter(k=>k[3]==='ne'&&k[0]!=='apollo');const pick=prem[Math.floor(Math.random()*prem.length)];if(pick)return grantSkin(pick[0],pick[1],22)}
+    const ne=30+Math.floor(Math.random()*11);SV.ne=(SV.ne||0)+ne;
+    return {art:IC.ne,title:`+${ne} Núcleos Estelares`,desc:'Pacote Lendário de Núcleos Estelares!'};
+  }
+  if(rarIdx===2){
+    const p=Math.random();
+    if(p<.40)return grantVeh(Math.random()<.5?'crimson_ops':'solar_gold',14);
+    if(p<.62){const rT=['CAÇADOR LUNAR','PILOTO ORBITAL','ESPECTRO DE AÇO'];return grantTitle(rT[Math.floor(Math.random()*rT.length)],14)}
+    if(p<.82){const lmSk=SK.filter(k=>k[3]==='cr'&&k[0]!=='#f2f2f2');const pick=lmSk[Math.floor(Math.random()*lmSk.length)];if(pick)return grantSkin(pick[0],pick[1],14)}
+    const ne=15+Math.floor(Math.random()*8);SV.ne=(SV.ne||0)+ne;
+    return {art:IC.ne,title:`+${ne} Núcleos Estelares`,desc:'Núcleos Estelares Épicos adicionados à sua conta!'};
+  }
+  if(rarIdx===1){
+    const p=Math.random();
+    if(p<.26)return grantVeh('cryo_azure',10);
+    if(p<.52){const ne=8+Math.floor(Math.random()*5);SV.ne=(SV.ne||0)+ne;return {art:IC.ne,title:`+${ne} Núcleos Estelares`,desc:'Núcleos Estelares Raros extraídos do meteoro!'}}
+    if(p<.76){addPassXP(150);return {art:IC.star,title:'+150 XP do Passe',desc:'Progresso direto no seu Passe Helios!'}}
+    const lm=150+Math.floor(Math.random()*91);SV.cr+=lm;
+    return {art:IC.cr,title:`+${lm} Lúmens (LM)`,desc:'Reserva rara de Lúmens encontrada!'};
+  }
+  if(Math.random()<.45){
+    const k=Math.random()<.5?'scrap':'ammo';
+    SV.packs[k]=(SV.packs[k]||0)+1;
+    return {art:k==='scrap'?IC.scrap:IC.wpn,title:k==='scrap'?'+1 Kit Sucata':'+1 Kit Combate',desc:'Guardado no seu estoque — escolha quantos levar antes da partida!'};
+  }
+  const lm=80+Math.floor(Math.random()*51);SV.cr+=lm;
+  return {art:IC.cr,title:`+${lm} Lúmens (LM)`,desc:'Lúmens recuperados do meteoro lunar.'};
+}
+renderOvKits();
+
+
+// === v64.18: SKINS DE VEÍCULOS (ROVER, MECH TITÃ-9 & HOVERBIKE) ===
+const VSK=[
+  {id:'helios',name:'Padrão Helios',rcol:'#cfdbe8',hull:'#d97324',trim:'#263242',neon:'#4fd1ff',em:0x180a00,ei:.12,met:.62,rou:.30,price:0,cur:'cr',desc:'Pintura industrial clássica da Estação Helios-9.'},
+  {id:'cryo_azure',name:'Ciano Criogênico',rcol:'#4fd1ff',hull:'#2898d8',trim:'#0d243a',neon:'#66f0ff',em:0x0a3a58,ei:.28,met:.72,rou:.22,price:250,cur:'cr',desc:'Revestimento glacial metálico com neon gelo (ou Meteoro Raro).'},
+  {id:'crimson_ops',name:'Carmesim Tático',rcol:'#c66bff',hull:'#b81e28',trim:'#1a1216',neon:'#ff5a40',em:0x42080c,ei:.25,met:.78,rou:.24,price:350,cur:'cr',desc:'Blindagem vermelho-escarlate de assalto (ou Meteoro Épico).'},
+  {id:'solar_gold',name:'Dourado Solar',rcol:'#c66bff',hull:'#f5b942',trim:'#3b2208',neon:'#ffd34a',em:0x4a2800,ei:.26,met:.90,rou:.16,price:400,cur:'cr',desc:'Liga dourada espelhada de alta refletividade (ou Meteoro Épico).'},
+  {id:'apollo_nasa',name:'Apollo NASA (Beta)',rcol:'#ffd34a',hull:'#eef3f8',trim:'#c92a2a',neon:'#ffc233',em:0x121822,ei:.14,met:.36,rou:.42,price:20,cur:'ne',desc:'Exclusiva Beta até 18/12 — branco espacial com faixas vermelhas.'},
+  {id:'obsidian_neon',name:'Obsidiana Neon',rcol:'#ffd34a',hull:'#1a142c',trim:'#2f1b52',neon:'#c66bff',em:0x380b66,ei:.42,met:.85,rou:.18,price:0,cur:'pass',desc:'Furtivo negro-obsidiana do Passe Elite Nv 12 ou Meteoro Lendário.'},
+  {id:'cosmic_star',name:'Cósmico Estelar',rcol:'#ff5a85',hull:'#15223a',trim:'#f5b942',neon:'#4fd1ff',em:0x0e2855,ei:.38,met:.88,rou:.16,price:0,cur:'myth',desc:'Pintura Mítica Suprema — exclusiva do Meteoro Mítico!'}
+];
+SV.vsk=SV.vsk||['helios'];
+SV.veq=SV.veq||'helios';
+function getEqVehSkin(){return VSK.find(v=>v.id===(SV.veq||'helios'))||VSK[0]}
+function vehSkinSVG(vk){
+  return `<svg viewBox="0 0 64 44" style="width:54px;height:38px">
+    <rect x="8" y="16" width="48" height="14" rx="4" fill="${vk.hull}" stroke="${vk.trim}" stroke-width="2"/>
+    <polygon points="16,16 24,8 44,8 50,16" fill="${vk.trim}" stroke="${vk.neon}" stroke-width="1.5"/>
+    <rect x="12" y="21" width="40" height="3" rx="1.5" fill="${vk.neon}"/>
+    <circle cx="18" cy="32" r="6" fill="#18202c" stroke="${vk.neon}" stroke-width="1.6"/>
+    <circle cx="46" cy="32" r="6" fill="#18202c" stroke="${vk.neon}" stroke-width="1.6"/>
+  </svg>`;
+}
+function buyVehSkin(idx){
+  const vk=VSK[idx];if(!vk)return;
+  SV.vsk=SV.vsk||['helios'];
+  if(!SV.vsk.includes(vk.id)){
+    if(vk.cur==='pass'||vk.cur==='myth')return;
+    if(vk.id==='apollo_nasa'&&!isApolloAvailable())return;
+    if(vk.cur==='ne'){if((SV.ne||0)<vk.price)return;SV.ne-=vk.price}
+    else{if(SV.cr<vk.price)return;SV.cr-=vk.price}
+    SV.vsk.push(vk.id);
+    snd(860,.25,'sine',.13,1520);
+  }else snd(680,.1,'sine',.09,1020);
+  SV.veq=vk.id;vehCol=vk.hull;
+  applyVehTheme();saveShop();renderShop();
+}
+
+
+// === v64.19: SISTEMA DE MAESTRIA DE ARMAS (11 ARMAS) & COLEÇÕES ===
+const MAST_TIERS=[
+  {id:'none',n:'Padrão',req:0,rcol:'#9aa8ba',shot:null},
+  {id:'steel',n:'Aço Polido',req:30,rcol:'#cfe8ff',shot:0x7fe8ff,rw:'+100 LM'},
+  {id:'gold',n:'Ouro Solar',req:80,rcol:'#ffd34a',shot:0xffd34a,rw:'+10 NE'},
+  {id:'dark',n:'Matéria Escura',req:160,rcol:'#c66bff',shot:0xd844ff,rw:'+1 Meteoro'},
+  {id:'cosmic',n:'Pulso Cósmico',req:-1,rcol:'#ff66cc',shot:0x4fd1ff,rw:'+30 NE + Título'}
+];
+SV.wKills=SV.wKills||{};
+SV.wCamo=SV.wCamo||{};
+SV.wMastClaim=SV.wMastClaim||{};
+SV.colClaimed=SV.colClaimed||{};
+SV.bonusMeteors=SV.bonusMeteors||0;
+
+function _saveOrigWpnMats(list){
+  if(!list)return;
+  list.forEach(w=>{
+    if(!w)return;
+    w.traverse(ch=>{
+      if(ch.isMesh&&ch.material&&!ch.userData._origSaved){
+        ch.material=ch.material.clone();
+        ch.userData._origSaved=1;
+        ch.userData.orig={
+          col:ch.material.color?ch.material.color.getHex():0xffffff,
+          em:ch.material.emissive?ch.material.emissive.getHex():0,
+          ei:ch.material.emissiveIntensity||0,
+          met:ch.material.metalness!==undefined?ch.material.metalness:.5,
+          rou:ch.material.roughness!==undefined?ch.material.roughness:.4,
+          isBasic:!!ch.material.isMeshBasicMaterial
+        };
+      }
+    });
+  });
+}
+_saveOrigWpnMats(wpnMeshes);
+_saveOrigWpnMats(fpWeapons);
+
+function hasCosmicMastery(){
+  let g=0,d=0;
+  for(let i=0;i<WP.length;i++){const k=SV.wKills[i]||0;if(k>=80)g++;if(k>=160)d++}
+  return g>=5||d>=3;
+}
+function isCamoUnlocked(wi,cid){
+  if(cid==='none')return true;
+  if(cid==='cosmic')return hasCosmicMastery();
+  const t=MAST_TIERS.find(x=>x.id===cid);
+  return t?(SV.wKills[wi]||0)>=t.req:false;
+}
+function applyCamoToMesh(obj,camoId,tAnim){
+  if(!obj)return;
+  obj.traverse(ch=>{
+    if(!ch.isMesh||!ch.material||!ch.userData.orig)return;
+    const o=ch.userData.orig,m=ch.material;
+    if(!camoId||camoId==='none'){
+      m.color.setHex(o.col);
+      if(m.emissive){m.emissive.setHex(o.em);m.emissiveIntensity=o.ei}
+      if(m.metalness!==undefined){m.metalness=o.met;m.roughness=o.rou}
+      return;
+    }
+    const isGlow=o.isBasic||o.ei>=.7;
+    if(camoId==='steel'){
+      if(isGlow){m.color.setHex(0x7fe8ff);if(m.emissive){m.emissive.setHex(0x4fd1ff);m.emissiveIntensity=1.0}}
+      else{m.color.setHex(0xdce6f2);if(m.emissive){m.emissive.setHex(0x16283c);m.emissiveIntensity=.14}if(m.metalness!==undefined){m.metalness=.95;m.roughness=.14}}
+    }else if(camoId==='gold'){
+      if(isGlow){m.color.setHex(0xfff0a8);if(m.emissive){m.emissive.setHex(0xffaa00);m.emissiveIntensity=1.15}}
+      else{m.color.setHex(0xf5bd38);if(m.emissive){m.emissive.setHex(0x5c3400);m.emissiveIntensity=.24}if(m.metalness!==undefined){m.metalness=.95;m.roughness=.15}}
+    }else if(camoId==='dark'){
+      if(isGlow){m.color.setHex(0xe599ff);if(m.emissive){m.emissive.setHex(0xc644ff);m.emissiveIntensity=1.35}}
+      else{m.color.setHex(0x180a28);if(m.emissive){m.emissive.setHex(0x7a18cc);m.emissiveIntensity=.52}if(m.metalness!==undefined){m.metalness=.85;m.roughness=.2}}
+    }else if(camoId==='cosmic'){
+      const h=((tAnim||0)*.22)%1;
+      const c1=new THREE.Color().setHSL(h,.9,.55),c2=new THREE.Color().setHSL((h+.18)%1,1,.62);
+      if(isGlow){m.color.copy(c2);if(m.emissive){m.emissive.copy(c2);m.emissiveIntensity=1.45}}
+      else{m.color.setHex(0x141a32);if(m.emissive){m.emissive.copy(c1);m.emissiveIntensity=.65}if(m.metalness!==undefined){m.metalness=.92;m.roughness=.15}}
+    }
+  });
+}
+function applyAllWpnMastery(){
+  for(let i=0;i<WP.length;i++){
+    const cid=(SV.wCamo&&SV.wCamo[i])||'none';
+    applyCamoToMesh(wpnMeshes[i],cid,tm);
+    applyCamoToMesh(fpWeapons[i],cid,tm);
+  }
+}
+function updCosmicMastery(tAnim){
+  if(SV.wCamo&&SV.wCamo[wpn]==='cosmic'){
+    applyCamoToMesh(wpnMeshes[wpn],'cosmic',tAnim);
+    applyCamoToMesh(fpWeapons[wpn],'cosmic',tAnim);
+  }
+}
+function equipWpnCamo(wi,cid){
+  if(!isCamoUnlocked(wi,cid))return;
+  SV.wCamo=SV.wCamo||{};
+  SV.wCamo[wi]=cid;
+  applyCamoToMesh(wpnMeshes[wi],cid,tm);
+  applyCamoToMesh(fpWeapons[wi],cid,tm);
+  saveShop();snd(740,.14,'sine',.1,1180);
+  if($('shop')&&$('shop').style.display==='flex'&&shopTab==='mastery')renderShop();
+}
+function addWpnMasteryKill(wi){
+  if(wi===undefined||wi<0||wi>=WP.length)return;
+  SV.wKills=SV.wKills||{};SV.wMastClaim=SV.wMastClaim||{};
+  const nk=(SV.wKills[wi]||0)+1;
+  SV.wKills[wi]=nk;
+  const checkTier=(tid,req,cb,lbl)=>{
+    const key=wi+'_'+tid;
+    if(nk>=req&&!SV.wMastClaim[key]){
+      SV.wMastClaim[key]=1;cb();
+      snd(880,.35,'sine',.14,1580);
+      showLog(`<b style="color:#ffd34a">MAESTRIA DESBLOQUEADA!</b> ${WP[wi]} alcançou <b>${lbl}</b>!`);
+    }
+  };
+  checkTier('steel',30,()=>{SV.cr+=100},'Aço Polido (+100 LM)');
+  checkTier('gold',80,()=>{SV.ne=(SV.ne||0)+10},'Ouro Solar (+10 NE)');
+  checkTier('dark',160,()=>{SV.bonusMeteors=(SV.bonusMeteors||0)+1},'Matéria Escura (+1 Meteoro Grátis!)');
+  if(hasCosmicMastery()&&!SV.wMastClaim.cosmic_all){
+    SV.wMastClaim.cosmic_all=1;SV.ne=(SV.ne||0)+30;
+    SV.titles=SV.titles||[];if(!SV.titles.includes('MESTRE DO ARSENAL'))SV.titles.push('MESTRE DO ARSENAL');
+    SV.title='MESTRE DO ARSENAL';
+    snd(960,.5,'sine',.16,1760);
+    showLog('<b style="color:#ff66cc">PULSO CÓSMICO LIBERADO!</b> Você se tornou <b>MESTRE DO ARSENAL</b> (+30 NE e camuflagem animada em todas as 11 armas)!');
+  }
+  saveShop();
+}
+
+function renderMasteryTab(){
+  let gCnt=0,dCnt=0;
+  for(let i=0;i<WP.length;i++){const k=SV.wKills[i]||0;if(k>=80)gCnt++;if(k>=160)dCnt++}
+  const cosOn=hasCosmicMastery();
+  const top=`<div class="sh-feat" style="grid-template-columns:1fr auto;border-color:${cosOn?'#ff66cc':'#4fd1ff'}">
+    <div style="text-align:left">
+      <span class="sh-badge" style="background:${cosOn?'#ff66cc':'#23344d'};color:${cosOn?'#140418':'#9ff8ff'}">${cosOn?'MESTRE DO ARSENAL LIBERADO':'MAESTRIA SUPREMA · PULSO CÓSMICO'}</span>
+      <div style="font-size:15px;font-weight:900;color:#fff">Camuflagem Animada Pulso Cósmico</div>
+      <div style="font-size:11px;color:#b2c4d6;margin-top:3px">Conquiste <b>Ouro Solar em 5 armas</b> (${gCnt}/5) ou <b>Matéria Escura em 3 armas</b> (${dCnt}/3) jogando para liberar a camuflagem animada + Título <b>MESTRE DO ARSENAL</b> + 30 NE!</div>
+    </div>
+    <div style="font-family:var(--mono);font-size:11px;font-weight:900;color:${cosOn?'#55ff99':'#ffd34a'}">${cosOn?'DESBLOQUEADA':'EM PROGRESSO'}</div>
+  </div>`;
+  const grid=`<div class="ssec"><span>Maestria das 11 Armas (Desbloqueie fazendo abates!)</span><span>30 · 80 · 160 abates</span></div><div class="sgrid">`+
+  WP.map((nm,i)=>{
+    const k=SV.wKills[i]||0,eq=(SV.wCamo&&SV.wCamo[i])||'none';
+    const nxt=k<30?30:k<80?80:160,pct=Math.min(100,Math.round(k/nxt*100));
+    const stLbl=k>=160?'MATÉRIA ESCURA':k>=80?'OURO SOLAR':k>=30?'AÇO POLIDO':'INICIANTE';
+    return `<div class="scard ${k>=160?'dn':k>=30?'ok':''}">
+      <div>
+        <div class="sh"><b>${nm}</b><span class="btag ${k>=160?'dn':k>=30?'ok':'lk'}">${k} abates</span></div>
+        <small style="color:#9cc2e6">Nível: <b style="color:#ffd34a">${stLbl}</b> · Próxima meta: ${Math.min(k,nxt)}/${nxt}</small>
+        <div class="mc-bar"><i style="width:${pct}%"></i></div>
+      </div>
+      <div class="mc-camos">
+        ${MAST_TIERS.map(t=>{
+          const unl=isCamoUnlocked(i,t.id),on=eq===t.id;
+          return `<button class="mc-btn ${t.id==='cosmic'?'cos':''} ${on?'on':''}" ${unl?'':'disabled'} onclick="equipWpnCamo(${i},'${t.id}')">${t.n}</button>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }).join('')+`</div>`;
+  return top+grid;
+}
+
+// === COLEÇÕES / ÁLBUNS DE SKINS ===
+const COLLECTIONS=[
+  {
+    id:'volcanic',name:'Forja Vulcânica',col:'#ff6622',
+    rwDesc:'+2 Meteoros Lunares Grátis + Título SENHOR DA LAVA',
+    items:[
+      {lbl:'Traje 3D: Guardião de Magma',ok:()=>SV.sk.includes('magma')},
+      {lbl:'Veículos: Carmesim Tático',ok:()=>(SV.vsk||[]).includes('crimson_ops')},
+      {lbl:'Lança-Chamas: Aço Polido (30 abates)',ok:()=>(SV.wKills[3]||0)>=30},
+      {lbl:'Martelo Grav.: Aço Polido (30 abates)',ok:()=>(SV.wKills[7]||0)>=30}
+    ],
+    claim:()=>{SV.bonusMeteors=(SV.bonusMeteors||0)+2;SV.titles=SV.titles||[];if(!SV.titles.includes('SENHOR DA LAVA'))SV.titles.push('SENHOR DA LAVA');SV.title='SENHOR DA LAVA'}
+  },
+  {
+    id:'cryo',name:'Protocolo Criogênico',col:'#4fd1ff',
+    rwDesc:'+25 Núcleos Estelares (NE) + Título ZERO ABSOLUTO',
+    items:[
+      {lbl:'Traje 3D: Explorador Polar MK-II',ok:()=>SV.sk.includes('cryo')},
+      {lbl:'Veículos: Ciano Criogênico',ok:()=>(SV.vsk||[]).includes('cryo_azure')},
+      {lbl:'Escopeta: Aço Polido (30 abates)',ok:()=>(SV.wKills[1]||0)>=30},
+      {lbl:'Canhão Solar: Aço Polido (30 abates)',ok:()=>(SV.wKills[8]||0)>=30}
+    ],
+    claim:()=>{SV.ne=(SV.ne||0)+25;SV.titles=SV.titles||[];if(!SV.titles.includes('ZERO ABSOLUTO'))SV.titles.push('ZERO ABSOLUTO');SV.title='ZERO ABSOLUTO'}
+  },
+  {
+    id:'abyss',name:'Abismo do Pulso',col:'#c66bff',
+    rwDesc:'+3 Meteoros Lunares Grátis + Título ARAUTO DO PULSO',
+    items:[
+      {lbl:'Traje 3D: Espectro da Cratera',ok:()=>SV.sk.includes('pulse')},
+      {lbl:'Veículos: Obsidiana Neon',ok:()=>(SV.vsk||[]).includes('obsidian_neon')},
+      {lbl:'Buraco Negro: Aço Polido (30 abates)',ok:()=>(SV.wKills[6]||0)>=30},
+      {lbl:'Canhão Fenda: Aço Polido (30 abates)',ok:()=>(SV.wKills[10]||0)>=30}
+    ],
+    claim:()=>{SV.bonusMeteors=(SV.bonusMeteors||0)+3;SV.titles=SV.titles||[];if(!SV.titles.includes('ARAUTO DO PULSO'))SV.titles.push('ARAUTO DO PULSO');SV.title='ARAUTO DO PULSO'}
+  },
+  {
+    id:'beta_legends',name:'Lendas da Beta (até 18/12)',col:'#ffd34a',
+    rwDesc:'+50 Núcleos Estelares (NE) + Título COLECIONADOR BETA',
+    items:[
+      {lbl:'Traje 3D: Pioneiro Apollo (NASA)',ok:()=>SV.sk.includes('apollo')},
+      {lbl:'Traje 3D: Comandante Estelar',ok:()=>SV.sk.includes('nova')},
+      {lbl:'Veículos: Apollo NASA (Beta)',ok:()=>(SV.vsk||[]).includes('apollo_nasa')},
+      {lbl:'Todas as 6 Skins de Armas do Passe Beta',ok:()=>(SV.wsk||[]).length>=6}
+    ],
+    claim:()=>{SV.ne=(SV.ne||0)+50;SV.titles=SV.titles||[];if(!SV.titles.includes('COLECIONADOR BETA'))SV.titles.push('COLECIONADOR BETA');SV.title='COLECIONADOR BETA'}
+  }
+];
+function claimCollection(id){
+  const c=COLLECTIONS.find(x=>x.id===id);if(!c||SV.colClaimed[id])return;
+  if(!c.items.every(it=>it.ok()))return;
+  SV.colClaimed[id]=1;c.claim();
+  saveShop();updMenuCurrencyBtns();snd(920,.45,'sine',.16,1720);
+  showLog(`<b style="color:${c.col}">COLEÇÃO COMPLETA: ${c.name.toUpperCase()}!</b> Recompensa resgatada: ${c.rwDesc}`);
+  renderShop();
+}
+function renderCollectionsTab(){
+  return `<div class="ssec"><span>Álbum de Coleções Helios-9</span><span>Complete conjuntos para ganhar Meteoros, NE & Títulos!</span></div><div class="sgrid">`+
+  COLLECTIONS.map(c=>{
+    const done=c.items.filter(it=>it.ok()).length,tot=c.items.length,all=done>=tot,cl=!!SV.colClaimed[c.id];
+    return `<div class="scard ${cl?'dn':all?'ok':''}" style="border-color:${cl?'#4cd97b':c.col}">
+      <div>
+        <div class="sh"><b style="color:${c.col}">${c.name}</b><span class="btag ${cl?'dn':all?'ok':'lk'}">${done}/${tot}</span></div>
+        <small style="color:#ffd34a;margin-bottom:6px">Prêmio: ${c.rwDesc}</small>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          ${c.items.map(it=>`<div class="col-item ${it.ok()?'ok':''}"><span>${it.lbl}</span><b>${it.ok()?'OK':'--'}</b></div>`).join('')}
+        </div>
+      </div>
+      <button style="width:100%;padding:9px;font-size:11.5px;background:${cl?'#233040':all?c.col:'#1a222d'};color:${cl?'#8fa3b8':all?'#080c12':'#6f8296'}" ${all&&!cl?'':'disabled'} onclick="claimCollection('${c.id}')">${cl?IC.chk+' Prêmio Resgatado':all?'RESGATAR PRÊMIO DA COLEÇÃO':'Complete os '+tot+' itens acima'}</button>
+    </div>`;
+  }).join('')+`</div>`;
+}
+applyAllWpnMastery();
+applyEquippedSkin();
+
+
+// === v64.22: LOBBY 3D INTERATIVO + MODAL DE TECLAS LIMPO (SEM BARRA ATRAPALHANDO) ===
+const EXP_META=[
+  {nm:'PADRÃO',col:'#4fd1ff',ic:'<svg viewBox="0 0 24 24" fill="currentColor" style="color:#4fd1ff"><circle cx="12" cy="12" r="7"/></svg>'},
+  {nm:'ECLIPSE (+50%)',col:'#c66bff',ic:'<svg viewBox="0 0 24 24" fill="currentColor" style="color:#c66bff"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>'},
+  {nm:'GRAV. BAIXA (+40%)',col:'#55ff99',ic:'<svg viewBox="0 0 24 24" fill="currentColor" style="color:#55ff99"><path d="M12 2l6 8h-4v10h-4V10H6l6-8z"/></svg>'},
+  {nm:'INVASÃO (+75%)',col:'#ff5a4a',ic:'<svg viewBox="0 0 24 24" fill="currentColor" style="color:#ff5a4a"><path d="M12 2L2 20h20L12 2zm-1 6h2v5h-2V8zm0 7h2v2h-2v-2z"/></svg>'}
+];
+function updModePickUI(){
+  const m=EXP_META[expIdx]||EXP_META[0];
+  if($('mode_nm'))$('mode_nm').textContent=m.nm;
+  if($('mode_ic')){$('mode_ic').innerHTML=m.ic;$('mode_ic').style.borderColor=m.col}
+  if($('modepick'))$('modepick').style.borderColor=m.col;
+}
+function cycleExpMode(){
+  expIdx=(expIdx+1)%EXPS.length;
+  updModePickUI();
+  snd(540+expIdx*90,.09,'sine',.08,820+expIdx*90);
+}
+function openKeysModal(){
+  if($('keysmodal'))$('keysmodal').style.display='flex';
+  if(playing&&!paused)paused=true;
+  snd(520,.08,'sine',.07,760);
+}
+function closeKeysModal(){
+  if($('keysmodal'))$('keysmodal').style.display='none';
+  if(playing&&!sysOpen&&!tmapOpen&&!cardOpen&&$('benchui').style.display!=='flex'&&$('menu').style.display!=='flex')paused=false;
+  snd(420,.08,'sine',.06,280);
+}
+function updPcKeysBar(){
+  const kh=$('keyhelpb');
+  if(kh)kh.style.display=(!touch&&playing&&!takeoff&&!cine3d)?'inline-flex':'none';
+}
+(()=>{
+  applyEquippedSkin();
+  updModePickUI();
+  updMenuCurrencyBtns();
+  const kh=$('keyhelpb');
+  if(kh&&!touch)setInterval(()=>{kh.style.display=(playing&&!takeoff&&!cine3d)?'inline-flex':'none'},500);
+})();
+
+
+// =========================================================================
+// === v64.29: BÚSSOLA HORIZONTE + HUD MINIMALISTA + LOBBY 3D + ARMÁRIO 3D ===
+// =========================================================================
+
+// 1. MODO HUD MINIMALISTA
+function applyMinHud(){
+  document.body.classList.toggle('minhud', !!(SV && SV.minHud));
+}
+function toggleMinHud(){
+  SV.minHud = !SV.minHud;
+  applyMinHud();
+  saveShop();
+  snd(SV.minHud ? 760 : 520, .1, 'sine', .08, SV.minHud ? 1080 : 380);
+  if(sysOpen && typeof renderPauseUI === 'function') renderPauseUI();
+}
+
+// 2. BÚSSOLA DE HORIZONTE NO TOPO (ESTILO APEX / SKYRIM)
+let _cmpBuilt = false;
+function initHorizonCompass(){
+  const tr = $('cmptrack');
+  if(!tr || _cmpBuilt) return;
+  _cmpBuilt = true;
+  // 24 divisões (cada 15° = 30px -> 360° = 720px), repetidas 3x para giro infinito sem corte!
+  const labels = ['N','·','·','NE','·','·','E','·','·','SE','·','·','S','·','·','SW','·','·','W','·','·','NW','·','·'];
+  let html = '';
+  for(let rep=0; rep<3; rep++){
+    for(let i=0; i<24; i++){
+      const lb = labels[i];
+      const cls = lb==='N' ? 'cmp-tk card n' : (lb!=='·' ? 'cmp-tk card' : 'cmp-tk');
+      html += `<span class="${cls}">${lb}</span>`;
+    }
+  }
+  tr.innerHTML = html;
+}
+function updHorizonCompass(tx, tz, label, distM){
+  const bar = $('compassbar'), tr = $('cmptrack'), pin = $('cmppin'), lb = $('cmplbl');
+  if(!bar) return;
+  if(!playing || paused || takeoff || cine3d || window._wardOpen){
+    bar.style.display = 'none';
+    return;
+  }
+  initHorizonCompass();
+  bar.style.display = 'flex';
+  // Direção que a câmera está olhando: fwd = (-sin(yaw), -cos(yaw)); Norte = (0, -1) -> azimute 0..360°
+  let deg = ((-yaw * 180 / Math.PI) % 360 + 360) % 360;
+  // Cada grau = 2px (720px por volta). Bloco central começa em 720px + 15px (meio do primeiro tick N)
+  const px = 720 + deg * 2 + 15;
+  if(tr) tr.style.transform = `translateX(${-px.toFixed(1)}px)`;
+  if(tx !== null && tz !== null && pin){
+    const dx = tx - pos.x, dz = tz - pos.z;
+    // Azimute do alvo: Norte (dz<0, dx=0) = 0°, Leste (dx>0, dz=0) = 90°
+    let tDeg = (Math.atan2(dx, -dz) * 180 / Math.PI + 360) % 360;
+    let diff = ((tDeg - deg + 540) % 360) - 180; // -180..+180
+    const clamped = Math.max(-75, Math.min(75, diff));
+    const pct = 50 + (clamped / 75) * 44;
+    pin.style.display = 'block';
+    pin.style.left = pct.toFixed(1) + '%';
+    if(lb){
+      const clean = String(label || '').replace(/<[^>]+>/g, '');
+      lb.textContent = clean ? `${clean} · ${distM}m` : '';
+      lb.style.display = clean ? 'block' : 'none';
+    }
+  }else{
+    if(pin) pin.style.display = 'none';
+    if(lb) lb.style.display = 'none';
+  }
+}
+
+// 3. PET BIT-9: PINTURAS & CHAPÉUS 3D PERSONALIZÁVEIS
+const PET_SKINS = [
+  {id:'helios', name:'Helios Padrão', body:0x2a3646, ring:0xd9822b, eye:0x4cd97b, hex:'#d9822b'},
+  {id:'gold',   name:'Dourado Solar', body:0x262116, ring:0xffd34a, eye:0xfff3a8, hex:'#ffd34a'},
+  {id:'cryo',   name:'Criogênico',    body:0xe4f5ff, ring:0x4fd1ff, eye:0x9ff8ff, hex:'#4fd1ff'},
+  {id:'crater', name:'Cratera Pulso', body:0x1b0b2e, ring:0xc66bff, eye:0xff66ff, hex:'#c66bff'},
+  {id:'bio',    name:'Esmeralda Bio', body:0x102820, ring:0x55ff99, eye:0x9fffe0, hex:'#55ff99'},
+  {id:'crimson',name:'Carmesim Ops',  body:0x241216, ring:0xff3b30, eye:0xff9a44, hex:'#ff3b30'}
+];
+const PET_HATS = [
+  {id:'none',    name:'Sem Chapéu'},
+  {id:'antenna', name:'Antena Radar'},
+  {id:'crown',   name:'Coroa Estelar'},
+  {id:'halo',    name:'Halo Quântico'}
+];
+function applyPetStyle(){
+  if(typeof petDrone === 'undefined' || !petDrone || !petDrone.mB) return;
+  const sk = PET_SKINS.find(x => x.id === (SV.petSkin || 'helios')) || PET_SKINS[0];
+  petDrone.mB.color.setHex(sk.body);
+  petDrone.mA.color.setHex(sk.ring);
+  petDrone.mA.emissive.setHex(sk.ring);
+  petDrone.mA.emissiveIntensity = .35;
+  petDrone.mEye.color.setHex(sk.eye);
+  const hat = SV.petHat || 'none';
+  if(petDrone.hats){
+    for(const k in petDrone.hats) petDrone.hats[k].visible = (k === hat);
+    if(petDrone.hats.halo && petDrone.hats.halo.material) petDrone.hats.halo.material.color.setHex(sk.eye);
+  }
+}
+
+// 4. LOBBY 3D INTERATIVO (ARRASTAR P/ GIRAR 360° + TOCAR NA VEGA P/ ANIMAÇÃO!)
+window._lbYaw = 0; window._lbYawVel = 0; window._lbZoom = 0;
+window._lbDrag = false; window._lbEmote = ''; window._lbEmoteT = 0;
+window._wardOpen = false; window._wardFromPause = false; window._wardTab = 'trajes';
+window._wardWpn = 0;
+
+function triggerVegaLobbyEmote(){
+  const emotes = ['wave','salute','helmet','spin'];
+  window._lbEmote = emotes[Math.floor(Math.random() * emotes.length)];
+  window._lbEmoteT = 1.35;
+  snd(640, .12, 'sine', .08, 1080);
+  if(typeof A !== 'undefined') burst(A.position.x, A.position.y + 1.35, A.position.z, 0x4fd1ff, 12, 4.2);
+}
+
+(() => {
+  let dPtr = null, sx = 0, lx = 0, moved = 0;
+  function canDrag3D(target){
+    if(playing && !window._wardOpen) return false;
+    if(cine3d || takeoff || mirrorMode) return false;
+    if(!window._wardOpen && $('ov') && $('ov').style.display === 'none') return false;
+    if(target && target.closest('button,input,.lb-tile,.lb-prof,.lb-mode,.lb-cont,.lb-play,.wd-panel,.wd-top,#shop,#sysui,#keysmodal,#hordepick,#metov')) return false;
+    return true;
+  }
+  window.addEventListener('pointerdown', e => {
+    if(!canDrag3D(e.target)) return;
+    dPtr = e.pointerId; sx = lx = e.clientX; moved = 0;
+    window._lbDrag = true; window._lbYawVel = 0;
+  });
+  window.addEventListener('pointermove', e => {
+    if(dPtr === null || e.pointerId !== dPtr) return;
+    const dx = e.clientX - lx; lx = e.clientX;
+    moved += Math.abs(dx);
+    window._lbYaw += dx * .012;
+    window._lbYawVel = dx * .22;
+  });
+  const endD = e => {
+    if(dPtr === null || e.pointerId !== dPtr) return;
+    dPtr = null; window._lbDrag = false;
+    if(moved < 9){
+      // Toque direto na Vega: dispara animação interativa!
+      const nx = e.clientX / innerWidth;
+      const onVega = window._wardOpen ? (innerWidth > 740 ? nx < .56 : e.clientY / innerHeight < .5) : (nx > .25 && nx < .75);
+      if(onVega) triggerVegaLobbyEmote();
+    }
+  };
+  window.addEventListener('pointerup', endD);
+  window.addEventListener('pointercancel', endD);
+})();
+
+// 5. NOVA ABA ARMÁRIO 3D (SEPARADA DA LOJA — TRAJES, CONJUNTOS, ARMAS, VEÍCULOS, ACESSÓRIOS, PET, POSES & 3 LOADOUTS)
+const WARD_POSES = [
+  {id:'padrao',   name:'Padrão Helios', desc:'Postura equilibrada de exploração.'},
+  {id:'combate',  name:'Pronta p/ Combate', desc:'Arma apontada e guarda baixa.'},
+  {id:'heroica',  name:'Postura Heroica', desc:'Ombros abertos e presença de comandante.'},
+  {id:'relaxada', name:'Relaxada', desc:'Braços soltos em descanso na estação.'},
+  {id:'sabre',    name:'Mestre do Sabre', desc:'Guarda elevada exibindo a arma na mão.'}
+];
+const WARD_SETS = [
+  {id:'set_apollo', name:'Conjunto Pioneiro Apollo', col:'#ffd34a', suit:'apollo', wpnSkin:'w0_apollo', veh:'apollo_nasa', pet:'gold', hat:'antenna', pose:'heroica', desc:'Traje NASA + Blaster Apollo-11 + Veículos Apollo + BIT-9 Dourado.'},
+  {id:'set_nova',   name:'Conjunto Comandante Estelar', col:'#4fd1ff', suit:'nova', wpnSkin:'w5_nova', veh:'obsidian_neon', pet:'cryo', hat:'crown', pose:'sabre', desc:'Traje Cmdt. Estelar + Sabre Estelar + Veículos Obsidiana + BIT-9 Coroa.'},
+  {id:'set_magma',  name:'Conjunto Forja Vulcânica', col:'#ff6622', suit:'magma', wpnSkin:'', veh:'crimson_ops', pet:'crimson', hat:'halo', pose:'combate', desc:'Guardião de Magma + Veículos Carmesim + BIT-9 Carmesim.'},
+  {id:'set_cryo',   name:'Conjunto Protocolo Criogênico', col:'#7fe8ff', suit:'cryo', wpnSkin:'', veh:'cryo_azure', pet:'cryo', hat:'halo', pose:'padrao', desc:'Explorador Polar MK-II + Veículos Criogênico + BIT-9 Gelo.'},
+  {id:'set_pulse',  name:'Conjunto Abismo do Pulso', col:'#c66bff', suit:'pulse', wpnSkin:'w4_nova', veh:'obsidian_neon', pet:'crater', hat:'halo', pose:'sabre', desc:'Espectro da Cratera + Tesla Galáctico + Veículos Obsidiana + BIT-9 Pulso.'}
+];
+
+function triggerWardrobeFX(){
+  let fl = $('wardfx');
+  if(!fl){
+    fl = document.createElement('div');
+    fl.id = 'wardfx'; fl.className = 'wd-flash';
+    document.body.appendChild(fl);
+  }
+  fl.classList.add('on');
+  setTimeout(() => fl.classList.remove('on'), 60);
+  // Som metálico de encaixe + escaneamento holográfico + partículas em volta da Vega!
+  snd(320, .08, 'triangle', .1, 680);
+  setTimeout(() => snd(960, .14, 'sine', .09, 1480), 45);
+  if(typeof A !== 'undefined'){
+    burst(A.position.x, A.position.y + 1.15, A.position.z, 0x7fe8ff, 16, 4.8);
+    burst(A.position.x, A.position.y + 1.45, A.position.z, 0xd594ff, 10, 3.6);
+  }
+}
+
+function openWardrobe(fromPause){
+  window._wardOpen = true;
+  window._wardFromPause = !!fromPause;
+  window._wardWpn = wpn;
+  if(fromPause) paused = true;
+  if($('ov') && !playing) $('ov').style.display = 'none';
+  if($('shop')) $('shop').style.display = 'none';
+  document.body.classList.add('in-wardrobe');
+  const w = $('wardrobe');
+  if(w) w.style.display = 'block';
+  snd(620, .14, 'sine', .09, 1040);
+  renderWardrobe();
+}
+function closeWardrobe(){
+  window._wardOpen = false;
+  document.body.classList.remove('in-wardrobe');
+  const w = $('wardrobe');
+  if(w) w.style.display = 'none';
+  if(window._wardFromPause){
+    window._wardFromPause = false;
+    paused = false;
+  }else if(!playing && $('ov')){
+    $('ov').style.display = 'flex';
+  }
+  snd(420, .1, 'sine', .07, 260);
+  updMenuCurrencyBtns();
+}
+function wardEquipSuit(id){
+  if(!SV.sk.includes(id)) return;
+  SV.eq = id;
+  applyEquippedSkin();
+  saveShop();
+  triggerWardrobeFX();
+  renderWardrobe();
+}
+function wardEquipSet(setId){
+  const st = WARD_SETS.find(x => x.id === setId); if(!st) return;
+  let applied = 0;
+  if(SV.sk.includes(st.suit)){ SV.eq = st.suit; applied++; }
+  if(st.wpnSkin && (SV.wsk||[]).includes(st.wpnSkin)){
+    const wk = WSK.find(x => x.id === st.wpnSkin);
+    if(wk){ SV.weq[wk.wpn] = wk.id; window._wardWpn = wk.wpn; applied++; }
+  }
+  if((SV.vsk||['helios']).includes(st.veh)){ SV.veq = st.veh; applied++; }
+  SV.petSkin = st.pet; SV.petHat = st.hat; SV.pose = st.pose;
+  applyEquippedSkin(); applyVehTheme(); applyPetStyle();
+  saveShop(); triggerWardrobeFX();
+  renderWardrobe();
+}
+function wardToggleAcc(k){
+  SV.acc = SV.acc || {visor:0, cape:0, turbo:0};
+  SV.acc[k] = SV.acc[k] ? 0 : 1;
+  accState[k] = SV.acc[k];
+  applyVegaAcc();
+  saveShop(); triggerWardrobeFX();
+  renderWardrobe();
+}
+function wardSetPet(skinId, hatId){
+  if(skinId) SV.petSkin = skinId;
+  if(hatId) SV.petHat = hatId;
+  applyPetStyle();
+  saveShop(); triggerWardrobeFX();
+  renderWardrobe();
+}
+function wardSetPose(poseId){
+  SV.pose = poseId;
+  saveShop();
+  snd(720, .1, 'sine', .08, 1080);
+  renderWardrobe();
+}
+function wardSaveLoadout(slot){
+  SV.loadouts = SV.loadouts || [null, null, null];
+  const suitObj = SK.find(x => x[0] === SV.eq);
+  SV.loadouts[slot] = {
+    name: (suitObj ? suitObj[1].split(' ')[0] : 'Custom') + ' #' + (slot+1),
+    eq: SV.eq,
+    weq: Object.assign({}, SV.weq || {}),
+    wCamo: Object.assign({}, SV.wCamo || {}),
+    veq: SV.veq || 'helios',
+    acc: Object.assign({visor:0,cape:0,turbo:0}, SV.acc || {}),
+    petSkin: SV.petSkin || 'helios',
+    petHat: SV.petHat || 'none',
+    pose: SV.pose || 'padrao',
+    title: SV.title || ''
+  };
+  saveShop(); triggerWardrobeFX();
+  renderWardrobe();
+}
+function wardLoadLoadout(slot){
+  const ld = SV.loadouts && SV.loadouts[slot]; if(!ld) return;
+  if(SV.sk.includes(ld.eq)) SV.eq = ld.eq;
+  SV.weq = Object.assign({}, ld.weq || {});
+  SV.wCamo = Object.assign({}, ld.wCamo || {});
+  if((SV.vsk||['helios']).includes(ld.veq)) SV.veq = ld.veq;
+  SV.acc = Object.assign({visor:0,cape:0,turbo:0}, ld.acc || {});
+  Object.assign(accState, SV.acc);
+  SV.petSkin = ld.petSkin || 'helios';
+  SV.petHat = ld.petHat || 'none';
+  SV.pose = ld.pose || 'padrao';
+  if(ld.title) SV.title = ld.title;
+  applyEquippedSkin(); applyVegaAcc(); applyVehTheme(); applyAllWpnMastery(); applyPetStyle();
+  saveShop(); triggerWardrobeFX();
+  renderWardrobe();
+}
+
+function renderWardrobe(){
+  const w = $('wardrobe'); if(!w) return;
+  const tab = window._wardTab || 'trajes';
+  const tabs = [
+    ['trajes','Trajes'],
+    ['armas','Armas'],
+    ['veiculos','Veículos'],
+    ['pet','Acess. & Pet'],
+    ['poses','Poses & Slots']
+  ];
+  let body = '';
+  if(tab === 'trajes'){
+    const ownedSuits = SK.filter(k => SV.sk.includes(k[0]));
+    body += `<div class="wd-sec"><span>Meus Trajes Desbloqueados</span><span>${ownedSuits.length}/${SK.length}</span></div>`;
+    body += `<div class="wd-grid">` + ownedSuits.map(k => {
+      const eq = SV.eq === k[0];
+      return `<div class="wd-card ${eq?'eq':''}" onclick="wardEquipSuit('${k[0]}')">
+        <div style="display:flex;gap:9px;align-items:center">
+          <div class="shopart" style="width:46px;height:46px;border-color:${k[0].startsWith('#')?k[0]:'#d594ff'}">${shopSuitSVG(k[0])}</div>
+          <div style="flex:1;min-width:0"><b>${k[1]}</b><small>${eq?'Equipado na Vega':'Toque p/ vestir'}</small></div>
+        </div>
+      </div>`;
+    }).join('') + `</div>`;
+    body += `<div class="wd-sec"><span>Equipar Conjunto Completo (1 Clique)</span><span>Combo</span></div>`;
+    body += `<div class="wd-grid">` + WARD_SETS.map(st => {
+      const hasMain = SV.sk.includes(st.suit);
+      return `<div class="wd-card ${SV.eq===st.suit?'eq':''}" style="border-color:${hasMain?st.col:'#243247'};opacity:${hasMain?1:.55}">
+        <div><b style="color:${st.col}">${st.name}</b><small>${st.desc}</small></div>
+        <button style="width:100%;padding:7px;font-size:10.5px;background:${hasMain?st.col:'#1a222d'};color:${hasMain?'#090d14':'#6f8296'}" ${hasMain?'':'disabled'} onclick="wardEquipSet('${st.id}')">${hasMain?'EQUIPAR CONJUNTO':'Desbloqueie o Traje na Loja/Passe'}</button>
+      </div>`;
+    }).join('') + `</div>`;
+  }else if(tab === 'armas'){
+    const wi = typeof window._wardWpn === 'number' ? window._wardWpn : 0;
+    body += `<div class="wd-sec"><span>Arma na Mão da Vega (3D Ao Vivo)</span><span>${WP[wi]}</span></div>`;
+    body += `<div style="display:flex;flex-wrap:wrap;gap:5px">` + WP.map((nm, idx) =>
+      `<button style="padding:6px 9px;font-size:10.5px;background:${wi===idx?'#4fd1ff':'#142034'};color:${wi===idx?'#001018':'#cfe8ff'}" onclick="window._wardWpn=${idx};if(playing&&have[${idx}])wpn=${idx};triggerWardrobeFX();renderWardrobe()">${nm.split(' ')[0]}</button>`
+    ).join('') + `</div>`;
+    const wSkins = WSK.filter(x => x.wpn === wi);
+    if(wSkins.length){
+      body += `<div class="wd-sec"><span>Skins Exclusivas (Passe Beta)</span><span>${WP[wi]}</span></div><div class="wd-grid">`;
+      const curSk = getWpnSkin(wi);
+      body += `<div class="wd-card ${!curSk?'eq':''}" onclick="SV.weq[${wi}]='';saveShop();triggerWardrobeFX();renderWardrobe()"><b>Modelo Padrão</b><small>Visual original Helios-9</small></div>`;
+      for(const sk of wSkins){
+        const own = (SV.wsk||[]).includes(sk.id), eq = curSk === sk.id;
+        body += `<div class="wd-card ${eq?'eq':''}" style="border-color:${own?sk.col:'#243247'};opacity:${own?1:.55}" onclick="${own?`SV.weq[${wi}]='${sk.id}';saveShop();triggerWardrobeFX();renderWardrobe()`:''}">
+          <b style="color:${sk.col}">${sk.name}</b><small>${own?(eq?'Equipada':'Toque p/ equipar'):'Passe Beta Nv '+sk.lv}</small>
+        </div>`;
+      }
+      body += `</div>`;
+    }
+    body += `<div class="wd-sec"><span>Camuflagens de Maestria (${(SV.wKills&&SV.wKills[wi])||0} abates)</span><span>${WP[wi]}</span></div><div class="wd-grid">`;
+    const curCamo = (SV.wCamo && SV.wCamo[wi]) || 'none';
+    const camos = [{id:'none',name:'Sem Camuflagem',col:'#9ab6d1',req:0}].concat(MAST_TIERS.map(t=>({id:t.id,name:t.name,col:t.col,req:t.req}))).concat([{id:'cosmic',name:'Cósmico Animado',col:'#d594ff',req:999}]);
+    for(const cm of camos){
+      const unl = isCamoUnlocked(wi, cm.id), eq = curCamo === cm.id;
+      body += `<div class="wd-card ${eq?'eq':''}" style="border-color:${unl?cm.col:'#243247'};opacity:${unl?1:.5}" onclick="${unl?`equipWpnCamo(${wi},'${cm.id}');triggerWardrobeFX();renderWardrobe()`:''}">
+        <b style="color:${cm.col}">${cm.name}</b><small>${unl?(eq?'Equipada':'Toque p/ aplicar'):(cm.id==='cosmic'?'Desbloqueie todas as armas':'Falta '+Math.max(0,cm.req-((SV.wKills&&SV.wKills[wi])||0))+' abates')}</small>
+      </div>`;
+    }
+    body += `</div>`;
+  }else if(tab === 'veiculos'){
+    const ownList = VSK.filter(v => (SV.vsk||['helios']).includes(v.id));
+    body += `<div class="wd-sec"><span>Skins de Veículos (Rover · Mech · Hoverbike)</span><span>${ownList.length}/${VSK.length}</span></div><div class="wd-grid">` +
+    ownList.map(vk => {
+      const eq = (SV.veq || 'helios') === vk.id;
+      return `<div class="wd-card ${eq?'eq':''}" style="border-color:${eq?'#4cd97b':vk.rcol}" onclick="SV.veq='${vk.id}';applyVehTheme();saveShop();triggerWardrobeFX();renderWardrobe()">
+        <div style="display:flex;gap:9px;align-items:center">
+          <div class="vsk-prev" style="border-color:${vk.neon}">${vehSkinSVG(vk)}</div>
+          <div style="flex:1;min-width:0"><b style="color:${vk.rcol}">${vk.name}</b><small>${eq?'Equipado nos 3 veículos':'Toque p/ equipar'}</small></div>
+        </div>
+      </div>`;
+    }).join('') + `</div>`;
+  }else if(tab === 'pet'){
+    const ac = SV.acc || accState;
+    body += `<div class="wd-sec"><span>Acessórios 3D da Eng. Vega</span><span>Grátis</span></div><div class="wd-grid">
+      <div class="wd-card ${ac.visor?'eq':''}" onclick="wardToggleAcc('visor')"><b>Viseira Neon Ciano</b><small>${ac.visor?'Ativada':'Toque p/ equipar'}</small></div>
+      <div class="wd-card ${ac.cape?'eq':''}" onclick="wardToggleAcc('cape')"><b>Capa Espacial</b><small>${ac.cape?'Ativada':'Toque p/ equipar'}</small></div>
+      <div class="wd-card ${ac.turbo?'eq':''}" onclick="wardToggleAcc('turbo')"><b>Mochila Turbo</b><small>${ac.turbo?'Ativada':'Toque p/ equipar'}</small></div>
+    </div>`;
+    body += `<div class="wd-sec"><span>Pet Companheiro BIT-9</span><button style="padding:2px 8px;font-size:9.5px;background:${petOn?'#4cd97b':'#263449'};color:${petOn?'#06160c':'#cfe8ff'}" onclick="togglePet();renderWardrobe()">BIT-9: ${petOn?'VISÍVEL':'OCULTO'}</button></div>`;
+    body += `<div class="wd-grid">` + PET_SKINS.map(ps => {
+      const eq = (SV.petSkin || 'helios') === ps.id;
+      return `<div class="wd-card ${eq?'eq':''}" style="border-color:${eq?'#4cd97b':ps.hex}" onclick="wardSetPet('${ps.id}',null)">
+        <div style="display:flex;align-items:center;gap:8px"><span style="width:16px;height:16px;border-radius:50%;background:${ps.hex};display:inline-block;box-shadow:0 0 8px ${ps.hex}"></span><b>${ps.name}</b></div>
+        <small>${eq?'Pintura ativa':'Toque p/ pintar'}</small>
+      </div>`;
+    }).join('') + `</div>`;
+    body += `<div class="wd-sec"><span>Chapéu / Acessório do BIT-9</span><span>3D</span></div><div class="wd-grid">` + PET_HATS.map(ht => {
+      const eq = (SV.petHat || 'none') === ht.id;
+      return `<div class="wd-card ${eq?'eq':''}" onclick="wardSetPet(null,'${ht.id}')"><b>${ht.name}</b><small>${eq?'Equipado':'Toque p/ vestir'}</small></div>`;
+    }).join('') + `</div>`;
+  }else{
+    body += `<div class="wd-sec"><span>Pose da Vega no Lobby 3D</span><span>Ao Vivo</span></div><div class="wd-grid">` + WARD_POSES.map(ps => {
+      const eq = (SV.pose || 'padrao') === ps.id;
+      return `<div class="wd-card ${eq?'eq':''}" onclick="wardSetPose('${ps.id}')"><b>${ps.name}</b><small>${ps.desc}</small></div>`;
+    }).join('') + `</div>`;
+    body += `<div class="wd-sec"><span>3 Slots de Predefinição (Loadouts)</span><span>Troca Rápida</span></div><div class="wd-grid">` + [0,1,2].map(sl => {
+      const ld = SV.loadouts && SV.loadouts[sl];
+      return `<div class="wd-card ${ld?'eq':''}">
+        <div><b>Slot ${sl+1}: ${ld ? ld.name : 'Vazio'}</b><small>${ld ? 'Salvo: Traje + Armas + Veículo + Pet + Pose' : 'Monte seu visual e clique em Salvar'}</small></div>
+        <div style="display:flex;gap:5px;margin-top:4px">
+          <button style="flex:1;padding:6px;font-size:10px;background:#4fd1ff;color:#001018" onclick="wardSaveLoadout(${sl})">Salvar</button>
+          <button style="flex:1;padding:6px;font-size:10px;background:${ld?'#4cd97b':'#1b2533'};color:${ld?'#05160c':'#6f8296'}" ${ld?'':'disabled'} onclick="wardLoadLoadout(${sl})">Vestir</button>
+        </div>
+      </div>`;
+    }).join('') + `</div>`;
+    const titles = Array.from(new Set(['', ...(SV.titles||[]), ...(SV.title?[SV.title]:[])]));
+    body += `<div class="wd-sec"><span>Título no Ranking</span><span>${SV.title || 'Nenhum'}</span></div><div style="display:flex;flex-wrap:wrap;gap:5px">` + titles.map(tt => {
+      const eq = (SV.title || '') === tt;
+      return `<button style="padding:6px 10px;font-size:10.5px;background:${eq?'#ffd34a':'#142034'};color:${eq?'#140c00':'#cfe8ff'}" onclick="SV.title='${tt.replace(/'/g,"\\'")}';saveShop();snd(720,.09,'sine',.07,1080);renderWardrobe()">${tt || 'Sem Título'}</button>`;
+    }).join('') + `</div>`;
+  }
+
+  w.innerHTML = `
+    <div class="wd-top">
+      <div class="wd-badge">
+        <b>ARMÁRIO 3D · HELIOS-9</b>
+        <small>ARRASTE A VEGA P/ GIRAR 360° · TOQUE P/ ANIMAR</small>
+      </div>
+    </div>
+    <div class="wd-panel">
+      <div class="wd-head">
+        <div>
+          <b style="font-size:14px;color:#e5b3ff;letter-spacing:1.2px">VESTIÁRIO DA ENG. VEGA</b>
+          <div style="font-family:var(--mono);font-size:10px;color:#8cb8dc">CUSTOMIZAÇÃO 3D SEPARADA DA LOJA</div>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button style="padding:7px 10px;font-size:11px;background:#261a0e;color:#ffd34a;border:1px solid #d9822b" onclick="closeWardrobe();renderShop();$('shop').style.display='flex'">LOJA</button>
+          <button class="bclose" style="padding:7px 12px" onclick="closeWardrobe()">FECHAR</button>
+        </div>
+      </div>
+      <div class="wd-tabs">${tabs.map(([k,lb]) => `<button class="wd-tab ${tab===k?'on':''}" onclick="window._wardTab='${k}';renderWardrobe()">${lb}</button>`).join('')}</div>
+      <div class="wd-body">${body}</div>
+    </div>`;
+}
+
+// Inicialização v64.29 (conecta botão ARMÁRIO, restaura acessórios/pet/HUD minimalista)
+(() => {
+  if(SV.acc) Object.assign(accState, SV.acc);
+  applyVegaAcc();
+  applyPetStyle();
+  applyMinHud();
+  initHorizonCompass();
+  const wb = $('wardb');
+  if(wb){
+    wb.onclick = () => openWardrobe(false);
+    wb.addEventListener('touchend', e => { e.preventDefault(); openWardrobe(false); }, {passive:false});
+  }
+})();
